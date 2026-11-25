@@ -1,0 +1,136 @@
+rules_version = '2';
+
+// =============================================================================
+// ECOHOMELY — TARGET STORAGE RULES
+//
+//   ⛔ NOT DEPLOYABLE YET. Same blocker as firestore.rules.target: the apps do
+//      not sign in to Firebase Auth, so request.auth is null on every upload
+//      and download. Deploying this today breaks all media in both apps.
+//
+//   CURRENT STATE: storage.rules is `allow read, write: if true`. Every
+//      partner identity document, profile photo, chat image and review photo
+//      is readable and writable by anyone holding the Firebase config that
+//      ships inside the app bundle.
+//
+//   NOTE: the Cloud Storage BUCKETS are private at IAM level (verified
+//      2026-11-14). That does NOT protect these files. App traffic reaches
+//      them through the Firebase Storage API, which is governed by this file.
+//
+//   Paths below were taken from every ref() call site in the three apps.
+// =============================================================================
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function uid() {
+      return request.auth.uid;
+    }
+
+    function isAdmin() {
+      return signedIn() && (
+        request.auth.token.admin == true ||
+        request.auth.token.superAdmin == true ||
+        request.auth.token.role == 'super_admin'
+      );
+    }
+
+    function isImage() {
+      return request.resource.contentType.matches('image/.*');
+    }
+
+    function underSizeLimit(mb) {
+      return request.resource.size < mb * 1024 * 1024;
+    }
+
+    // ------------------------------------------------------ partner identity
+    // servicemen/{uid}.jpg is the partner's profile and identity photo. This is
+    // the most sensitive media in the system. Readable by the partner and by
+    // admins reviewing verification; never world-readable.
+
+    match /servicemen/{fileName} {
+      allow read: if isAdmin()
+                  || (signedIn() && fileName.matches(uid() + '\\..*'));
+      allow write: if signedIn()
+                   && fileName.matches(uid() + '\\..*')
+                   && isImage() && underSizeLimit(10);
+    }
+
+    // ------------------------------------------------------- partner uploads
+    // profileImages/ and media/ are written with caller-supplied names, so
+    // ownership cannot be derived from the path. Until those call sites are
+    // changed to include the uid, the best available rule is: any signed-in
+    // user may write, only admins may list/read arbitrary objects.
+    //
+    // TODO (Stage 2): change the partner app to upload to
+    //   profileImages/{uid}/... and media/{uid}/... so these can be scoped.
+
+    match /profileImages/{fileName} {
+      allow read:  if signedIn();
+      allow write: if signedIn() && isImage() && underSizeLimit(10);
+    }
+
+    match /media/{fileName} {
+      allow read:  if signedIn();
+      allow write: if signedIn() && underSizeLimit(25);
+    }
+
+    // ---------------------------------------------------------- chat images
+    // Path already carries the uploader's uid, so it can be scoped properly.
+    // Both chat participants need read access; without per-chat membership
+    // data in Storage rules, signed-in read is the practical limit.
+
+    match /chatImages/{userUid}/{fileName} {
+      allow read:  if signedIn();
+      allow write: if signedIn() && userUid == uid()
+                   && isImage() && underSizeLimit(10);
+    }
+
+    // ------------------------------------------------------ property listings
+
+    match /propertyListings/{userId}/{allPaths=**} {
+      allow read:  if true;                      // listings are public to browse
+      allow write: if signedIn() && userId == uid()
+                   && isImage() && underSizeLimit(10);
+      allow delete: if isAdmin() || (signedIn() && userId == uid());
+    }
+
+    // --------------------------------------------------------------- reviews
+    // Photos attached to a completed booking's review. Public read because
+    // reviews themselves are public (decision Q3).
+
+    match /reviews/{bookingId}/{fileName} {
+      allow read:  if true;
+      allow write: if signedIn() && isImage() && underSizeLimit(10);
+      allow delete: if isAdmin();
+    }
+
+    // -------------------------------------------------------- problem reports
+    // Evidence attached to a support complaint. Not public.
+
+    match /problemReports/{bookingId}/{fileName} {
+      allow read:  if isAdmin() || signedIn();
+      allow write: if signedIn() && isImage() && underSizeLimit(10);
+      allow delete: if isAdmin();
+    }
+
+    // -------------------------------------------------------- announcements
+    // Published by admins from the dashboard, read by every app user.
+
+    match /announcements/{fileName} {
+      allow read:  if true;
+      allow write: if isAdmin() && underSizeLimit(25);
+    }
+
+    // ------------------------------------------------------------- catch-all
+    // Anything not named above is denied. A new upload path must be added here
+    // deliberately.
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

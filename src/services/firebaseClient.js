@@ -1499,9 +1499,40 @@ function cachedRawRead(key, loader) {
   return promise
 }
 
+// The alias map means every list call fans out across several collection names,
+// most of which hold nothing — `customers` is empty because the data is in
+// `users`, `workers` is empty because it is in `servicemen`. Each empty alias
+// still cost a full network round trip every 45 seconds.
+//
+// A collection that is empty stays empty for most of a session, so remember it
+// for longer than the normal cache. Any write calls invalidateListCache(), which
+// clears this too, so data appearing later is picked up immediately rather than
+// after the TTL.
+const EMPTY_READ_TTL_MS = 10 * 60 * 1000
+const emptyReads = new Map()
+
+function knownEmpty(key) {
+  const at = emptyReads.get(key)
+  return at !== undefined && Date.now() - at < EMPTY_READ_TTL_MS
+}
+
+function rememberIfEmpty(key, rows) {
+  if (Array.isArray(rows) && rows.length === 0) emptyReads.set(key, Date.now())
+  else emptyReads.delete(key)
+  return rows
+}
+
 function cachedCollectionDocs(alias) {
-  return cachedRawRead(`col:${alias}`, () =>
-    getDocs(collection(db, alias)).then((snapshot) => snapshot.docs.map(docToJson)))
+  const key = `col:${alias}`
+  // Customer and serviceman accounts are created by the mobile apps, outside
+  // this dashboard.  Their writes cannot call invalidateListCache(), so a
+  // long-lived "empty" marker can hide a newly created profile (including one
+  // that has just submitted an account-deletion request).  Keep the normal
+  // short cache, but always re-check these account collections after it ends.
+  const isAccountDirectory = ['users', 'customers', 'servicemen', 'workers'].includes(alias)
+  if (!isAccountDirectory && knownEmpty(key)) return Promise.resolve([])
+  return cachedRawRead(key, () =>
+    getDocs(collection(db, alias)).then((snapshot) => rememberIfEmpty(key, snapshot.docs.map(docToJson))))
 }
 
 function listCacheKey(name, filters) {
@@ -1523,6 +1554,9 @@ export function invalidateListCache(name) {
   // Raw reads are shared across collections (bookings pull customers/workers), so
   // any write clears them wholesale to guarantee the next read is fresh.
   rawReadCache.clear()
+  // Also forget which collections were empty: a write is exactly the event that
+  // makes an empty collection non-empty.
+  emptyReads.clear()
   if (!name) {
     listCache.clear()
     return
@@ -1733,10 +1767,15 @@ async function listAccountDeletionRequests(filters = {}) {
 }
 
 async function safeCollectionGroup(name) {
-  return cachedRawRead(`cg:${name}`, async () => {
+  const key = `cg:${name}`
+  // A collection-group query scans every subcollection of that name across the
+  // WHOLE database - the most expensive read the dashboard makes. Production
+  // audit logs show it running per session. When it finds nothing, skip it.
+  if (knownEmpty(key)) return []
+  return cachedRawRead(key, async () => {
     try {
       const snapshot = await getDocs(collectionGroup(db, name))
-      return snapshot.docs.map(docToJson)
+      return rememberIfEmpty(key, snapshot.docs.map(docToJson))
     } catch (error) {
       // Collection-group queries need their own rule (match /{path=**}/name/{id}).
       // Without this report a denied query is indistinguishable from "no data".

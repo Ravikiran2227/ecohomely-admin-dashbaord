@@ -1,0 +1,98 @@
+rules_version = '2';
+
+// =============================================================================
+// ECOHOMELY — SLICE 1: lock the six server-only collections
+//
+//   Project:  ecohomely-dev-4e198  (DEV FIRST), then ecohomely-app
+//   Source:   access-matrix.md, derived from 936 client call sites
+//   Status:   NOT DEPLOYED. This file is not firestore.rules and does not
+//             overwrite it.
+//
+// WHAT THIS CHANGES
+//   Six collections become invisible to every client. Nothing else changes:
+//   every other collection stays exactly as open as it is today.
+//
+// WHY IT IS SAFE
+//   These six are touched ONLY by Cloud Functions. The Firebase Admin SDK
+//   bypasses security rules entirely, so Functions keep working untouched.
+//   No client code in the customer app, the partner app or the dashboard
+//   reads or writes any of them — verified across all 936 call sites.
+//   There is therefore no feature that can freeze as a result of this file.
+//
+// WHY IT MATTERS
+//   otp_verifications holds PLAINTEXT OTPs keyed by phone number, and is
+//   currently world-readable and world-writable. admin holds plaintext
+//   administrator passwords. Those two alone justify deploying this ahead
+//   of the full ruleset.
+// =============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // -------------------------------------------------------------------------
+    // IMPORTANT — why this is written as one rule and not as deny blocks.
+    //
+    // Firestore grants access if ANY matching rule evaluates to true. Deny
+    // rules do not override allow rules. So this does NOT work:
+    //
+    //     match /otp_verifications/{d} { allow read, write: if false; }   // ignored
+    //     match /{document=**}         { allow read, write: if true;  }   // wins
+    //
+    // The catch-all would still grant access to otp_verifications. The only
+    // way to carve collections out while leaving everything else open is to
+    // capture the top-level collection name and exclude it in the condition.
+    // -------------------------------------------------------------------------
+
+    function isLocked(collectionName) {
+      return collectionName in [
+        'otp_verifications',           // plaintext OTPs keyed by phone number
+        'admin',                       // legacy admin docs, plaintext passwords
+        'professions',                 // service catalogue, server-maintained
+        'devices',                     // device / push tokens
+        'partnerRegistrationPayments', // payment records
+        'listingPayments'              // payment records
+      ];
+    }
+
+    // Everything except the six stays exactly as permissive as it is today.
+    // This is deliberate: this slice is a lockdown of six collections, not
+    // the real ruleset. The real ruleset comes from the reviewed access
+    // matrix and is deployed separately, after emulator tests pass.
+    match /{collection}/{document=**} {
+      allow read, write: if !isLocked(collection);
+    }
+
+    // -------------------------------------------------------------------------
+    // COLLECTION GROUP QUERIES — added 2026-11-16 after a production regression.
+    //
+    // `match /{collection}/{document=**}` binds {collection} to the FIRST path
+    // segment, which means it does NOT cover collectionGroup() reads. The rules
+    // it replaced used `match /{document=**}`, which DID cover them, so the
+    // first deploy silently denied every collection-group query:
+    //
+    //   54 PERMISSION_DENIED in 45 minutes — Bookings, workers, servicemen.
+    //
+    // Firestore has no wildcard for the collection name in a group match, so
+    // each group in use is named explicitly. These are the four found in the
+    // code (dashboard firebaseClient.js:1771, customer
+    // toLetListingChatService.js:105):
+    //
+    // NONE of these is in isLocked(). A group match for a locked collection
+    // would re-open it, because {path=**} also matches zero segments and so
+    // covers the top-level collection too.
+    // -------------------------------------------------------------------------
+
+    match /{path=**}/Bookings/{bookingId} {
+      allow read, write: if true;
+    }
+    match /{path=**}/messages/{messageId} {
+      allow read, write: if true;
+    }
+    match /{path=**}/servicemen/{servicemanId} {
+      allow read, write: if true;
+    }
+    match /{path=**}/workers/{workerId} {
+      allow read, write: if true;
+    }
+  }
+}

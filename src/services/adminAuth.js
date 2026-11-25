@@ -1,5 +1,7 @@
 import { collection, doc, getDocs, query, serverTimestamp, updateDoc, where } from 'firebase/firestore'
+import { getAuth, signInWithEmailAndPassword } from 'firebase/auth'
 import { db } from './firebaseClient'
+import { setAuthToken, clearAuthToken } from './apiClient'
 import { getPermissionsForRole, ROLES } from '../config/rbac'
 
 const ADMIN_COLLECTIONS = [
@@ -152,7 +154,81 @@ async function findAdmin(username, password) {
   return null
 }
 
+/**
+ * Sign in through Firebase Auth instead of comparing a plaintext password.
+ *
+ * Stage 0 step 5.2. Closes finding S2: today every admin username and password
+ * is stored in clear in Firestore and compared IN THE BROWSER, so the open
+ * rules made every credential world-readable.
+ *
+ * Enabled by VITE_ADMIN_FIREBASE_AUTH=true. Off by default, and any failure
+ * falls through to the legacy path — an admin must never be locked out of the
+ * dashboard by this switch.
+ *
+ * The admin document is found by `authUid`, which scripts/migrate-admins.mjs
+ * wrote. Role comes from the custom claims on the token, not from the
+ * document, so the server decides the role rather than the client reading it.
+ */
+async function loginAdminViaFirebase(email, password) {
+  const auth = getAuth()
+  const credential = await signInWithEmailAndPassword(auth, email, password)
+  const token = await credential.user.getIdTokenResult()
+
+  const claims = token.claims || {}
+  const role = claims.superAdmin === true || claims.role === 'super_admin'
+    ? ROLES.SUPER_ADMIN
+    : claims.role === 'sub_admin'
+      ? ROLES.SUB_ADMIN
+      : claims.admin === true || claims.role === 'admin'
+        ? ROLES.ADMIN
+        : null
+
+  if (!role) {
+    // Authenticated, but not an admin. Signing out again matters: leaving the
+    // session alive would give a non-admin a valid Firebase session against
+    // the realtime rules.
+    clearAuthToken()
+    await auth.signOut().catch(() => {})
+    return { success: false, error: 'This account is not an administrator.' }
+  }
+
+  // Hand apiClient a PROVIDER, not a token string. Firebase ID tokens expire
+  // after an hour; getIdToken() refreshes silently, so a long admin session
+  // keeps working instead of 401ing partway through.
+  setAuthToken(() => credential.user.getIdToken())
+
+  for (const source of ADMIN_SOURCES) {
+    const snapshot = await getDocs(
+      query(collection(db, source.name), where('authUid', '==', credential.user.uid)),
+    )
+    if (!snapshot.empty) {
+      const docSnapshot = snapshot.docs[0]
+      const admin = normalizeAdmin(docSnapshot, docSnapshot.data(), source.name, role)
+      // The claim wins over whatever the document says.
+      return { success: true, user: { ...admin, role, permissions: getPermissionsForRole(role) } }
+    }
+  }
+
+  clearAuthToken()
+  await auth.signOut().catch(() => {})
+  return { success: false, error: 'No admin record is linked to this account.' }
+}
+
 export async function loginAdmin(username, password) {
+  const useFirebaseAuth = import.meta.env.VITE_ADMIN_FIREBASE_AUTH === 'true'
+  const looksLikeEmail = String(username || '').includes('@')
+
+  if (useFirebaseAuth && looksLikeEmail) {
+    try {
+      const result = await loginAdminViaFirebase(String(username).trim(), String(password || ''))
+      // A clear rejection is a real answer - do not retry it against the
+      // legacy path, or a disabled account could still sign in.
+      if (result.success || result.error) return result
+    } catch (error) {
+      console.warn('[adminAuth] Firebase sign-in failed, falling back', error?.code || error)
+    }
+  }
+
   const admin = await findAdmin(String(username || '').trim(), String(password || ''))
 
   if (!admin) {

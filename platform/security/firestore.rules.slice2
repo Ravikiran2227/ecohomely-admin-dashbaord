@@ -1,0 +1,64 @@
+rules_version = '2';
+
+// =============================================================================
+// ECOHOMELY — SLICE 2: catalogue collections become read-only to clients
+//
+//   Deploy AFTER slice 1 is stable. Dev first, then prod.
+//   Supersedes slice 1 — it contains slice 1's locks as well.
+//
+// WHAT THIS ADDS over slice 1
+//   Five catalogue collections stop being client-writable. Reads are unchanged,
+//   so nothing a user can see changes.
+//
+// WHY IT IS SAFE
+//   Verified across all 936 client call sites: the apps only ever READ these.
+//   No client code in the customer app, the partner app or the dashboard writes
+//   to any of them.
+//
+// WHY IT IS WORTH DOING
+//   Today anyone on the internet can rewrite your service catalogue, your offers
+//   and your coupon codes. These are the collections that decide what services
+//   exist and what they cost.
+//
+// DELIBERATELY EXCLUDED — these look like catalogue data but are NOT safe to
+// freeze, and each would break something:
+//   app_config / appConfig - the dashboard writes here through the
+//                            controlVersions alias (firebaseClient.js)
+//   areaNames              - the partner app creates and updates these
+//   announcements          - the dashboard publishes these
+//   professions            - already fully locked in slice 1
+// =============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Collections no client may touch at all. Cloud Functions use the Admin
+    // SDK, which bypasses rules, so Functions are unaffected.
+    function isLocked(collectionName) {
+      return collectionName in [
+        'otp_verifications',           // plaintext OTPs keyed by phone number
+        'admin',                       // legacy admin docs, plaintext passwords
+        'professions',                 // service catalogue, server-maintained
+        'devices',                     // device / push tokens
+        'partnerRegistrationPayments', // payment records
+        'listingPayments'              // payment records
+      ];
+    }
+
+    // Collections clients may READ but never WRITE.
+    function isReadOnlyCatalogue(collectionName) {
+      return collectionName in [
+        'offers',
+        'couponCodes',
+        'instantServicePacks',
+        'instantServiceProfessions',
+        'instantConfig'
+      ];
+    }
+
+    match /{collection}/{document=**} {
+      allow read: if !isLocked(collection);
+      allow write: if !isLocked(collection) && !isReadOnlyCatalogue(collection);
+    }
+  }
+}

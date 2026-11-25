@@ -1,0 +1,11 @@
+# What gcloud excludes when packing the source for Cloud Build.
+# SEPARATE from .dockerignore: gcloud walks and uploads BEFORE Docker sees it.
+.git
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+**/*.log
+security/
+*.md
+admin-reset-links.*.txt

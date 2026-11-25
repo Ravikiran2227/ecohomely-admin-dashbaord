@@ -3,6 +3,7 @@ import { getAuth, signInWithEmailAndPassword } from 'firebase/auth'
 import { db } from './firebaseClient'
 import { setAuthToken, clearAuthToken } from './apiClient'
 import { getPermissionsForRole, ROLES } from '../config/rbac'
+import { IS_DEV_ENV } from '../config/env'
 
 const ADMIN_COLLECTIONS = [
   { name: 'admins', role: ROLES.SUPER_ADMIN },
@@ -197,7 +198,7 @@ async function loginAdminViaFirebase(email, password) {
   // keeps working instead of 401ing partway through.
   setAuthToken(() => credential.user.getIdToken())
 
-  for (const source of ADMIN_SOURCES) {
+  for (const source of ADMIN_COLLECTIONS) {
     const snapshot = await getDocs(
       query(collection(db, source.name), where('authUid', '==', credential.user.uid)),
     )
@@ -215,7 +216,10 @@ async function loginAdminViaFirebase(email, password) {
 }
 
 export async function loginAdmin(username, password) {
-  const useFirebaseAuth = import.meta.env.VITE_ADMIN_FIREBASE_AUTH === 'true'
+  // Development always uses Firebase Auth. This keeps dev admin credentials out
+  // of Firestore and means a stale .env file cannot quietly re-enable the legacy
+  // plaintext-password path. Production remains opt-in until its migration is live.
+  const useFirebaseAuth = IS_DEV_ENV || import.meta.env.VITE_ADMIN_FIREBASE_AUTH === 'true'
   const looksLikeEmail = String(username || '').includes('@')
 
   if (useFirebaseAuth && looksLikeEmail) {

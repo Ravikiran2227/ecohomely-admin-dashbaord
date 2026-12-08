@@ -1823,11 +1823,27 @@ async function getRecord(name, id, label = 'Record') {
 }
 
 async function findRecord(name, id, label = 'Record') {
+  let deniedAliasError = null
   for (const alias of aliasesFor(name)) {
     const recordRef = doc(db, alias, id)
-    const snapshot = await getDoc(recordRef)
+    let snapshot
+    try {
+      snapshot = await getDoc(recordRef)
+    } catch (readError) {
+      // Aliases are guesses at where a record might live. One the rules do not
+      // cover (or deny) must not stop the search before it reaches the real one.
+      if (readError?.code === 'permission-denied') {
+        deniedAliasError = readError
+        continue
+      }
+      throw readError
+    }
     if (snapshot.exists()) return { alias, ref: recordRef, data: docToJson(snapshot) }
   }
+
+  // Nothing found and at least one alias was unreadable: report the real cause
+  // rather than a misleading "not found".
+  if (deniedAliasError) throw deniedAliasError
 
   const error = new Error(`${label} not found`)
   error.status = 404

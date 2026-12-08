@@ -14,6 +14,10 @@ import workersApi from '../services/workersApi'
 
 const STATUS_COLORS = { Paid: '#16A34A', 'Not Paid': '#F59E0B', Verified: '#16A34A', 'Pending Verify': '#F59E0B', Failed: '#DC2626' }
 const METHOD_COLORS = { UPI: '#0F766E', 'Bank Transfer': '#7C3AED' }
+// Partner registration fee charged by the app / Razorpay. Many paid workers still
+// store amountPaid: 0 after a successful client-side write, so Paid rows fall back
+// to this when no positive amount is present on the document.
+const DEFAULT_REGISTRATION_FEE = 199
 const PAGE_SIZE = 15
 const COLS = [
   { label: 'Pay ID' },
@@ -380,37 +384,52 @@ function getOnboardingFeeInfo(worker = {}) {
     worker.paid,
     worker.isPaid,
     worker.havePaid,
+    worker.hasPaid,
     worker.paymentDone,
     worker.subscriptionPaid,
     worker.paymentStatus,
   )
-  const paid = paidValue === true || ['paid', 'yes', 'true', 'success', 'completed', 'active'].includes(String(paidValue).toLowerCase())
-  const amountValue = firstText(
+  const paid = paidValue === true || ['paid', 'yes', 'true', 'success', 'successful', 'completed', 'complete', 'active', 'verified'].includes(String(paidValue).toLowerCase())
+  const amountCandidates = [
     worker.paymentAmount,
     worker.amountPaid,
+    worker.amount_paid,
     worker.paidAmount,
+    worker.registrationFee,
+    worker.registrationAmount,
     worker.subscriptionAmount,
     worker.planAmount,
-  )
-  const amountNumber = Number(String(amountValue ?? '').replace(/[^\d.-]/g, ''))
-  const amount = !paid || amountValue === undefined || amountValue === null || amountValue === ''
-    ? 'N/A'
-    : Number.isFinite(amountNumber)
-      ? `Rs ${amountNumber}`
-      : String(amountValue)
+    readPath(worker, 'payment.amount'),
+    readPath(worker, 'payment.amountPaid'),
+    readPath(worker, 'payment.paidAmount'),
+    readPath(worker, 'payment.fee'),
+  ]
+  // Prefer the first positive stored amount. amountPaid: 0 after a successful
+  // Razorpay payment is a known partner-app write bug — treat it as missing.
+  let amountNumber = 0
+  for (const candidate of amountCandidates) {
+    const parsed = numberFrom(candidate)
+    if (parsed !== null && parsed > 0) {
+      amountNumber = parsed
+      break
+    }
+  }
+  if (paid && amountNumber <= 0) amountNumber = DEFAULT_REGISTRATION_FEE
 
   return {
     paid: paid ? 'Yes' : 'No',
-    amount,
-    amountNumber: Number.isFinite(amountNumber) ? amountNumber : 0,
+    amount: paid ? `Rs ${amountNumber}` : 'N/A',
+    amountNumber: paid ? amountNumber : 0,
     isPaid: paid,
   }
 }
 
 function getWorkerPaymentDate(worker = {}) {
   return firstText(
+    worker.paymentCompletedAt,
     worker.paymentDate,
     worker.paidAt,
+    worker.registrationFeeSettledAt,
     worker.paymentUpdatedAt,
     worker.subscriptionPaidAt,
     worker.subscriptionStartedAt,

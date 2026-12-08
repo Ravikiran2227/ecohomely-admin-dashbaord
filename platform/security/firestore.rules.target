@@ -320,12 +320,54 @@ service cloud.firestore {
       allow read, write: if isAdmin();
     }
 
+    // Dashboard overview (firebaseClient.js dashboardOverview) fans out across
+    // these alias collections. Most are empty — the data lives in the canonical
+    // collection (assistance, invoices, propertyListings, referrals) — but a
+    // denied read on ANY alias rejects the whole overview, so each needs an
+    // admin-gated read. Read-only: these are never written from the dashboard.
+    match /complaints/{doc}      { allow read: if isAdmin(); allow write: if false; }
+    match /payments/{doc}        { allow read: if isAdmin(); allow write: if false; }
+    match /propertyListing/{doc} { allow read: if isAdmin(); allow write: if false; }
+    match /toletListings/{doc}   { allow read: if isAdmin(); allow write: if false; }
+    match /toLetListings/{doc}   { allow read: if isAdmin(); allow write: if false; }
+    match /Referrals/{doc}       { allow read: if isAdmin(); allow write: if false; }
+
+    // ToLet module: enquiries and categories. The ToLet screen loads listings,
+    // enquiries and categories in one request, so a denied read on any of them
+    // fails the whole page. The dashboard also edits these, so admins can write.
+    match /toletEnquiries/{doc}  { allow read, write: if isAdmin(); }
+    match /toLetEnquiries/{doc}  { allow read, write: if isAdmin(); }
+    match /toletCategories/{doc} { allow read, write: if isAdmin(); }
+    match /toLetCategories/{doc} { allow read, write: if isAdmin(); }
+
+    // Account-deletion alias collections. The dashboard locates a request by trying
+    // each alias in turn (firebaseClient.js findRecord). The real data lives in
+    // accountDeletionRequests / deletionRequests, which have their own rules above.
+    match /accountDeletions/{doc}          { allow read: if isAdmin(); allow write: if false; }
+    match /account_deletions/{doc}         { allow read: if isAdmin(); allow write: if false; }
+    match /account_deletion_requests/{doc} { allow read: if isAdmin(); allow write: if false; }
+    match /deleteAccountRequests/{doc}     { allow read: if isAdmin(); allow write: if false; }
+    match /deleteRequests/{doc}            { allow read: if isAdmin(); allow write: if false; }
+
     // -------------------------------------------- collection-group queries
     // A rule on /workers/{id} does NOT cover collectionGroup(db,'workers').
     // The dashboard issues exactly that query (firebaseClient.js
     // safeCollectionGroup), so it needs its own match.
 
     match /{path=**}/workers/{workerId} {
+      allow read:  if isAdmin();
+      allow write: if false;
+    }
+
+    // The dashboard also issues collectionGroup(db,'Bookings') and
+    // collectionGroup(db,'servicemen') (firebaseClient.js safeCollectionGroup).
+    // A rule on the top-level/subcollection docs does NOT cover the group query,
+    // so each needs its own admin-gated match or the dashboard summary 403s.
+    match /{path=**}/Bookings/{bookingId} {
+      allow read:  if isAdmin();
+      allow write: if false;
+    }
+    match /{path=**}/servicemen/{servicemanId} {
       allow read:  if isAdmin();
       allow write: if false;
     }

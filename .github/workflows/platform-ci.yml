@@ -48,10 +48,16 @@ jobs:
 
       - name: Typecheck and build
         working-directory: platform
+        # Prisma 7 reads DATABASE_URL from prisma.config.ts at generate time.
+        # Generate only needs a syntactically valid URL; no database is contacted.
+        env:
+          DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/ci
         run: pnpm run build
 
       - name: Unit and integration tests
         working-directory: platform
+        env:
+          DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/ci
         run: pnpm -r run test
 
   rules:

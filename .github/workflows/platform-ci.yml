@@ -37,13 +37,21 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+          # Platform packages (and their lockfile) live under platform/, not the
+          # dashboard app root. Without this, setup-node looks for pnpm-lock.yaml
+          # at the repo root and fails before install.
+          cache-dependency-path: platform/pnpm-lock.yaml
 
-      - run: pnpm install --frozen-lockfile=false
+      - name: Install
+        working-directory: platform
+        run: pnpm install --frozen-lockfile=false
 
       - name: Typecheck and build
+        working-directory: platform
         run: pnpm run build
 
       - name: Unit and integration tests
+        working-directory: platform
         run: pnpm -r run test
 
   rules:
@@ -64,11 +72,11 @@ jobs:
           java-version: 17
 
       - name: Install
-        working-directory: security
+        working-directory: platform/security
         run: npm install --no-audit --no-fund
 
       - name: Rules test suite
-        working-directory: security
+        working-directory: platform/security
         # Runs against the local emulator. No cloud project, no credentials,
         # no cost. A rule change that breaks an access path fails here instead
         # of in production — which is exactly what happened on 2026-11-16,
@@ -89,7 +97,7 @@ jobs:
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITLEAKS_CONFIG: security/gitleaks/.gitleaks.toml
+          GITLEAKS_CONFIG: platform/security/gitleaks/.gitleaks.toml
           GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
 
       - name: What to do if this failed
@@ -99,5 +107,5 @@ jobs:
           echo "1. ROTATE it. It has been pushed; assume it is compromised."
           echo "2. Remove it from the code; use Secret Manager."
           echo "3. Deleting the commit does NOT undo the exposure."
-          echo "Runbook: security/SECRET-INVENTORY.md"
+          echo "Runbook: platform/security/SECRET-INVENTORY.md"
           exit 1

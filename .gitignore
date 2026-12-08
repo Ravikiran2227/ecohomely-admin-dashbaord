@@ -32,3 +32,16 @@ dist-ssr
 # Prettier
 .prettierignore
 
+
+# --- platform/ (API, shared packages, security rules) ---
+# The CODE is committed on purpose. Only build output and secrets are ignored.
+platform/**/node_modules
+platform/**/dist
+platform/.env
+platform/.env.*
+!platform/**/.env.example
+platform/**/*.log
+
+# Credentials written by platform/services/api/scripts/migrate-admins.mjs.
+# A password-reset link is a credential — never commit one.
+**/admin-reset-links.*.txt

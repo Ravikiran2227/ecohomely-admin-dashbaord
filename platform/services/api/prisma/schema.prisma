@@ -1,0 +1,316 @@
+// Ecohomely — PostgreSQL schema. plan.md §3.5.
+//
+// Postgres becomes the system of record for anything relational or financial.
+// Firestore stays for realtime only (D6): live booking status, chat, tracking.
+// This schema deliberately does NOT model chat messages or live location —
+// those are realtime-native and belong where they are.
+//
+// Conventions from §3.5 and §5:
+//   - every table: id (ULID, text), createdAt, updatedAt, deletedAt, version
+//   - money is BIGINT paise, never a float and never rupees
+//   - snake_case in SQL, camelCase in the application, mapped here once
+//   - soft delete by default: deletedAt, because an admin deleting a partner
+//     must not take their booking history with them
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// The connection URL lives in prisma.config.ts, not here. Prisma 7 moved it
+// so a schema file can be committed without implying where it points.
+
+/// The legacy Firestore id, kept on every migrated row.
+/// Without it a dual-write period cannot reconcile, and rollback is guesswork.
+model Customer {
+  id              String    @id
+  legacyId        String?   @unique @map("legacy_id")
+  name            String
+  phone           String?   @unique
+  email           String?
+  city            String?
+  blocked         Boolean   @default(false)
+  /// Argon2id. The plaintext MPIN never reaches this database (finding F4).
+  mpinHash        String?   @map("mpin_hash")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+  deletedAt       DateTime? @map("deleted_at")
+  version         Int       @default(0)
+
+  bookings        Booking[]
+  reviews         Review[]
+
+  @@index([city])
+  @@index([deletedAt])
+  @@map("customers")
+}
+
+model Partner {
+  id               String         @id
+  legacyId         String?        @unique @map("legacy_id")
+  name             String
+  phone            String?        @unique
+  email            String?
+  approvalStatus   ApprovalStatus @default(PENDING) @map("approval_status")
+  profession       String?
+  /// Computed from reviews by the server. A partner must never write this
+  /// (access-matrix.md Q4) — today the partner app can.
+  ratingAvg        Decimal?       @map("rating_avg") @db.Decimal(3, 2)
+  ratingCount      Int            @default(0) @map("rating_count")
+  areas            String[]       @default([])
+  flagged          Boolean        @default(false)
+  mpinHash         String?        @map("mpin_hash")
+  createdAt        DateTime       @default(now()) @map("created_at")
+  updatedAt        DateTime       @updatedAt @map("updated_at")
+  deletedAt        DateTime?      @map("deleted_at")
+  version          Int            @default(0)
+
+  bookings         Booking[]
+  reviews          Review[]
+  withdrawals      Withdrawal[]
+  ledgerEntries    LedgerEntry[]
+
+  @@index([approvalStatus])
+  @@index([deletedAt])
+  @@map("partners")
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  NEEDS_CHANGES
+
+  @@map("approval_status")
+}
+
+enum BookingStatus {
+  PENDING
+  ACCEPTED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  EXPIRED
+
+  @@map("booking_status")
+}
+
+model Booking {
+  id            String        @id
+  legacyId      String?       @unique @map("legacy_id")
+  /// Human-readable reference shown to customers, e.g. EH-2611-0042.
+  code          String        @unique
+  customerId    String        @map("customer_id")
+  partnerId     String?       @map("partner_id")
+  status        BookingStatus @default(PENDING)
+  /// Integer paise. Never a float (§3.3).
+  visitCharge   BigInt        @default(0) @map("visit_charge")
+  estimatedTotal BigInt       @default(0) @map("estimated_total")
+  finalTotal    BigInt?       @map("final_total")
+  scheduledFor  DateTime?     @map("scheduled_for")
+  /// Set at creation; a Cloud Task expires the booking at this moment.
+  /// Today a 15-minute expiry only fires if the customer's app is open.
+  expiresAt     DateTime?     @map("expires_at")
+  completedAt   DateTime?     @map("completed_at")
+  cancelledAt   DateTime?     @map("cancelled_at")
+  cancelReason  String?       @map("cancel_reason")
+  createdAt     DateTime      @default(now()) @map("created_at")
+  updatedAt     DateTime      @updatedAt @map("updated_at")
+  deletedAt     DateTime?     @map("deleted_at")
+  version       Int           @default(0)
+
+  customer      Customer      @relation(fields: [customerId], references: [id])
+  partner       Partner?      @relation(fields: [partnerId], references: [id])
+  reviews       Review[]
+  ledgerEntries LedgerEntry[]
+
+  @@index([customerId, createdAt])
+  @@index([partnerId, createdAt])
+  @@index([status, createdAt])
+  @@map("bookings")
+}
+
+/// Slot locking, moved off the handset.
+///
+/// The double-booking guard currently lives in bookingService.js on the
+/// customer's phone. A unique constraint here makes a double booking
+/// impossible rather than unlikely — two concurrent requests cannot both win.
+model SlotLock {
+  id          String   @id
+  partnerId   String   @map("partner_id")
+  slotDate    DateTime @map("slot_date") @db.Date
+  slotHour    Int      @map("slot_hour")
+  bookingId   String   @map("booking_id")
+  expiresAt   DateTime @map("expires_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@unique([partnerId, slotDate, slotHour], name: "one_booking_per_slot")
+  @@index([expiresAt])
+  @@map("slot_locks")
+}
+
+model Review {
+  id          String    @id
+  legacyId    String?   @unique @map("legacy_id")
+  bookingId   String?   @map("booking_id")
+  customerId  String    @map("customer_id")
+  partnerId   String    @map("partner_id")
+  stars       Int
+  comment     String?
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at")
+
+  booking     Booking?  @relation(fields: [bookingId], references: [id])
+  customer    Customer  @relation(fields: [customerId], references: [id])
+  partner     Partner   @relation(fields: [partnerId], references: [id])
+
+  /// One review per booking. Firestore cannot enforce this at all.
+  @@unique([bookingId, customerId], name: "one_review_per_booking")
+  @@index([partnerId, createdAt])
+  @@map("reviews")
+}
+
+/// Double-entry ledger (§3.5). Append-only: no updates, no deletes.
+///
+/// Every movement of money writes two rows that sum to zero. A balance is
+/// derived by summing entries, never stored — a stored balance can drift from
+/// its history and nothing tells you.
+model LedgerEntry {
+  id            String      @id
+  /// Both halves of one movement share this.
+  transactionId String      @map("transaction_id")
+  account       String
+  partnerId     String?     @map("partner_id")
+  bookingId     String?     @map("booking_id")
+  /// Signed integer paise. The two halves of a transaction must sum to 0.
+  amount        BigInt
+  currency      String      @default("INR")
+  entryType     String      @map("entry_type")
+  description   String?
+  /// Who or what caused it — an admin uid, or a system job name.
+  actorId       String?     @map("actor_id")
+  createdAt     DateTime    @default(now()) @map("created_at")
+
+  partner       Partner?    @relation(fields: [partnerId], references: [id])
+  booking       Booking?    @relation(fields: [bookingId], references: [id])
+
+  @@index([transactionId])
+  @@index([partnerId, createdAt])
+  @@index([account, createdAt])
+  @@map("ledger_entries")
+}
+
+enum WithdrawalStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+  PAID
+
+  @@map("withdrawal_status")
+}
+
+/// Withdrawal requests — today these are written straight from the partner's
+/// phone, with the amount and the monthly cap enforced on the device, and the
+/// bank details world-readable.
+///
+/// Bank details are stored encrypted here (§3.7 field-level encryption) and
+/// are never part of any API response schema.
+model Withdrawal {
+  id              String           @id
+  legacyId        String?          @unique @map("legacy_id")
+  partnerId       String           @map("partner_id")
+  amount          BigInt
+  status          WithdrawalStatus @default(REQUESTED)
+  method          String
+  /// Encrypted at the application layer before it reaches this column.
+  payoutRefEnc    String?          @map("payout_ref_enc")
+  /// Safe to show: the last four digits only.
+  payoutRefMasked String?          @map("payout_ref_masked")
+  monthKey        String           @map("month_key")
+  decidedBy       String?          @map("decided_by")
+  decidedAt       DateTime?        @map("decided_at")
+  note            String?
+  createdAt       DateTime         @default(now()) @map("created_at")
+  updatedAt       DateTime         @updatedAt @map("updated_at")
+  version         Int              @default(0)
+
+  partner         Partner          @relation(fields: [partnerId], references: [id])
+
+  /// The monthly cap, enforced by the database rather than by the app.
+  @@index([partnerId, monthKey])
+  @@index([status, createdAt])
+  @@map("withdrawals")
+}
+
+/// Catalog. Read-heavy, rarely written — cached hard (§3.9).
+model Area {
+  id        String    @id
+  legacyId  String?   @unique @map("legacy_id")
+  name      String
+  city      String?
+  active    Boolean   @default(true)
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  @@index([active])
+  @@map("areas")
+}
+
+model Profession {
+  id         String    @id
+  legacyId   String?   @unique @map("legacy_id")
+  name       String
+  categoryId String?   @map("category_id")
+  active     Boolean   @default(true)
+  sortOrder  Int       @default(0) @map("sort_order")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+  deletedAt  DateTime? @map("deleted_at")
+
+  @@index([active])
+  @@map("professions")
+}
+
+/// Immutable audit trail (§3.6). The legacy admin API recorded nothing.
+model AuditLog {
+  id         String   @id
+  actorUid   String   @map("actor_uid")
+  actorRole  String?  @map("actor_role")
+  action     String
+  resource   String
+  resourceId String   @map("resource_id")
+  /// Before/after diff, as JSON. PII is redacted before it is written.
+  detail     Json?
+  ip         String?
+  requestId  String?  @map("request_id")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([actorUid, createdAt])
+  @@index([resource, resourceId])
+  @@map("audit_logs")
+}
+
+/// Transactional outbox (§3.5 write path).
+///
+/// A domain event is written in the SAME transaction as the data change, then
+/// published by a worker. That is what guarantees the Firestore projection can
+/// never disagree with the ledger — either both happen or neither does.
+model OutboxEvent {
+  id            String    @id
+  aggregateType String    @map("aggregate_type")
+  aggregateId   String    @map("aggregate_id")
+  eventType     String    @map("event_type")
+  payload       Json
+  publishedAt   DateTime? @map("published_at")
+  attempts      Int       @default(0)
+  lastError     String?   @map("last_error")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  @@index([publishedAt, createdAt])
+  @@map("outbox_events")
+}

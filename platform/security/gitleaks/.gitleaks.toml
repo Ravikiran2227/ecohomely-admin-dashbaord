@@ -1,0 +1,105 @@
+# Gitleaks configuration for Ecohomely.
+#
+# Copy to the root of EACH of the 8 repositories, or point at it with
+#   gitleaks detect --config path/to/.gitleaks.toml
+#
+# The built-in rules catch generic AWS/GCP/Stripe style keys. The rules below
+# are the ones specific to this project — the credentials that actually appear
+# in these repositories.
+
+title = "Ecohomely secret scanning"
+
+[extend]
+# Start from the maintained default rule set, then add our own.
+useDefault = true
+
+# ---------------------------------------------------------------------------
+# MSG91 — the OTP provider. The widget auth token currently ships INSIDE the
+# app bundle (Services/msg91OtpWidget.js), so it is extractable from any APK.
+# Rotating it does not fix that; it only re-exposes a new token. The real fix
+# is moving OTP send/verify server-side. These rules stop NEW ones landing.
+# ---------------------------------------------------------------------------
+[[rules]]
+id = "msg91-auth-token"
+description = "MSG91 auth key or widget token"
+regex = '''(?i)(msg91|widget)[_-]?(auth)?[_-]?(key|token|id)\s*[:=]\s*['"][A-Za-z0-9]{20,}['"]'''
+tags = ["msg91", "otp"]
+
+# ---------------------------------------------------------------------------
+# Razorpay — payments. A leaked key_secret allows forging payment captures.
+# ---------------------------------------------------------------------------
+[[rules]]
+id = "razorpay-key-id"
+description = "Razorpay key id"
+regex = '''rzp_(live|test)_[A-Za-z0-9]{10,}'''
+tags = ["razorpay", "payments"]
+
+[[rules]]
+id = "razorpay-secret"
+description = "Razorpay key secret or webhook secret"
+regex = '''(?i)razorpay[_-]?(key[_-]?secret|secret|webhook[_-]?secret)\s*[:=]\s*['"][A-Za-z0-9]{16,}['"]'''
+tags = ["razorpay", "payments"]
+
+# ---------------------------------------------------------------------------
+# Agora — voice calls and call recording.
+# ---------------------------------------------------------------------------
+[[rules]]
+id = "agora-app-certificate"
+description = "Agora app certificate"
+regex = '''(?i)agora[_-]?(app[_-]?)?(certificate|cert|secret)\s*[:=]\s*['"][a-f0-9]{32}['"]'''
+tags = ["agora"]
+
+# ---------------------------------------------------------------------------
+# Firebase / Google service accounts. A service-account JSON is the single
+# most damaging file that can be committed: it bypasses every security rule.
+# ---------------------------------------------------------------------------
+[[rules]]
+id = "gcp-service-account-key"
+description = "Google service account private key"
+regex = '''"type"\s*:\s*"service_account"'''
+tags = ["gcp", "firebase", "critical"]
+
+[[rules]]
+id = "private-key-block"
+description = "PEM private key"
+regex = '''-----BEGIN (RSA |EC |OPENSSH |PGP |DSA )?PRIVATE KEY( BLOCK)?-----'''
+tags = ["key", "critical"]
+
+# ---------------------------------------------------------------------------
+# Generic high-entropy assignments that the default rules miss because the
+# variable name is project-specific.
+# ---------------------------------------------------------------------------
+[[rules]]
+id = "generic-inline-secret"
+description = "Hardcoded secret-looking assignment"
+regex = '''(?i)(auth[_-]?token|api[_-]?key|secret[_-]?key|client[_-]?secret|access[_-]?token)\s*[:=]\s*['"][A-Za-z0-9_\-]{24,}['"]'''
+tags = ["generic"]
+[rules.allowlist]
+regexes = [
+  '''(?i)(example|sample|dummy|placeholder|your[_-]?key|xxx+|changeme|<[^>]+>)''',
+]
+
+# ---------------------------------------------------------------------------
+# Global allowlist.
+#
+# IMPORTANT: Firebase WEB API keys (apiKey in firebaseConfig) are NOT secrets.
+# They identify the project and are meant to ship in clients; access is
+# controlled by security rules, which is the whole point of the rules work.
+# Flagging them trains people to ignore the scanner.
+# ---------------------------------------------------------------------------
+[allowlist]
+description = "Paths and values that are not secrets"
+paths = [
+  '''node_modules''',
+  '''(.*?)(png|jpe?g|gif|svg|webp|mp4|lottie|ttf|otf|woff2?)$''',
+  '''package-lock\.json$''',
+  '''yarn\.lock$''',
+  '''pnpm-lock\.yaml$''',
+  '''ios/Pods''',
+  '''android/\.gradle''',
+  '''\.gitleaks\.toml$''',
+]
+regexes = [
+  # Firebase web config keys - public by design.
+  '''AIza[0-9A-Za-z_\-]{35}''',
+]

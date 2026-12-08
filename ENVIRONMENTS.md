@@ -11,42 +11,20 @@ This app can build and run against either Firebase project.
 
 ## Switching
 
-One variable, `APP_ENV`, read at **build time**. **Unset means production**, so every
-existing deployment and every unconfigured machine behaves exactly as it does today.
+The npm command selects the environment at **build time**. The ordinary `dev` and
+`build` commands are production for backwards compatibility; the explicit `:dev`
+commands are development. This prevents a stale or machine-level `APP_ENV` value from
+changing a dashboard build's Firebase project.
 
 ```bash
-APP_ENV=dev npm run dev      # dev server against ecohomely-dev-4e198
-APP_ENV=dev npm run build    # production build against ecohomely-dev-4e198
-npm run dev                  # unchanged: production
+npm run dev:dev              # dev server against ecohomely-dev-4e198
+npm run build:dev            # production build against ecohomely-dev-4e198
+npm run dev                  # production Firebase project
+npm run build                # production Firebase project
 ```
 
-`APP_ENV=` is awkward on Windows `cmd`, so the same two environments are reachable
-through Vite's `--mode`, which is cross-platform:
-
-```bash
-npm run dev:dev              # vite --mode dev
-npm run build:dev            # vite build --mode dev
-```
-
-### Setting it once per machine
-
-To stop typing the prefix, put it in `.env` at the repo root:
-
-```
-APP_ENV=dev
-```
-
-`vite.config.js` reads that through `loadEnv`, which also picks up `.env.local` and
-`.env.[mode]`. Every `.env*` file except `.env.example` is gitignored, so this stays on
-your machine and never reaches a deployment.
-
-**It applies to `npm run build` as well as `npm run dev`**, so a production build made on
-a machine with that line in `.env` points at the dev project. A shell variable overrides
-the file, which is the way out:
-
-```bash
-APP_ENV=prod npm run build   # production build regardless of .env
-```
+The `:dev` commands use Vite's exact `dev` mode and work identically on Windows, macOS
+and Linux. Do not use a local `APP_ENV` setting to switch the dashboard.
 
 ### The part that is easy to get wrong
 

@@ -1,0 +1,156 @@
+rules_version = '2';
+
+// =============================================================================
+// ECOHOMELY — SLICE 3
+//
+//   Supersedes slice 1 and slice 2. Contains everything they did, plus:
+//     - five catalogue collections become read-only to clients
+//     - cashback gains integrity constraints on the money path
+//
+//   Deploy order: dev, exercise both apps and the dashboard, then prod.
+//
+// ⚠️ WHAT THIS STILL CANNOT DO
+//   The apps do not sign in to Firebase, so request.auth is null on every
+//   request (security/AUTH-DESIGN.md). No rule here can say "only the owner".
+//   Everything below is shape and transition validation, which is all that is
+//   available without identity. Read access is unchanged throughout.
+// =============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------------------------------------------------------------- helpers
+
+    // Touched only by Cloud Functions, which use the Admin SDK and bypass
+    // rules. Verified across 936 client call sites.
+    function isLocked(collectionName) {
+      return collectionName in [
+        'otp_verifications',           // plaintext OTPs keyed by phone number
+        'admin',                       // legacy admin docs, plaintext passwords
+        'professions',                 // service catalogue, server-maintained
+        'devices',                     // device / push tokens
+        'partnerRegistrationPayments', // payment records
+        'listingPayments'              // payment records
+      ];
+    }
+
+    // Clients read these; nothing in any app writes them. Today anyone on the
+    // internet can rewrite your service catalogue, offers and coupon codes.
+    function isReadOnlyCatalogue(collectionName) {
+      return collectionName in [
+        'offers',
+        'couponCodes',
+        'instantServicePacks',
+        'instantServiceProfessions',
+        'instantConfig'
+      ];
+    }
+
+    // Collections with their own rules below, so the generic matcher must not
+    // also grant them — Firestore ORs every matching allow rule, so a broad
+    // grant here would silently override the specific constraints.
+    function hasOwnRules(collectionName) {
+      return collectionName in ['cashback', 'cashbacks', 'Cashbacks'];
+    }
+
+    function changedKeys() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    // ------------------------------------------------------- the generic rule
+
+    match /{collection}/{document=**} {
+      allow read: if !isLocked(collection);
+      allow write: if !isLocked(collection)
+                   && !isReadOnlyCatalogue(collection)
+                   && !hasOwnRules(collection);
+    }
+
+    // ------------------------------------------------------------- cashback
+    //
+    // This is a live money path. partner/Screens/WalletWithdrawScreen.js:88,
+    // account.js:1341 and ProfileMenuScreen.js:361 create withdrawal requests
+    // straight from the handset, and every control on them — the 4-per-month
+    // cap, the minimum balance — is enforced ON THE DEVICE.
+    //
+    // The documents also carry bank account numbers and UPI ids.
+    //
+    // What these rules fix:
+    //   - a request can no longer be CREATED already approved
+    //   - amount and authId cannot be altered after the fact, so an existing
+    //     request cannot be inflated or redirected to another account
+    //   - requests cannot be deleted, so the trail survives
+    //
+    // What they CANNOT fix without identity, stated plainly:
+    //   - reads stay open, so bank details remain world-readable
+    //   - anyone can still create a request in someone else's authId
+    //   - a two-step attack (create 'requested', then update to 'approved')
+    //     is still possible
+    //
+    // The real fix is server-side verification before payout. Rules cannot
+    // substitute for that. See STAGE-0-STATUS.md.
+
+    match /cashback/{doc} {
+      allow read: if true;
+
+      allow create: if request.resource.data.status == 'requested'
+                    && request.resource.data.amount is number
+                    && request.resource.data.amount > 0
+                    && request.resource.data.amount <= 100000
+                    && request.resource.data.authId is string
+                    && request.resource.data.authId.size() > 0;
+
+      // The dashboard approves withdrawals through this path (its API client
+      // falls back to Firestore). Status may move; the money and the payee
+      // may not.
+      allow update: if !changedKeys().hasAny(['authId', 'amount', 'createdAt']);
+
+      allow delete: if false;
+    }
+
+    // Alias spellings. The dashboard resolves `cashbacks` through
+    // COLLECTION_ALIASES, so they need the same treatment or the constraint is
+    // bypassed by using a different name.
+    match /cashbacks/{doc} {
+      allow read: if true;
+      allow create: if request.resource.data.status == 'requested'
+                    && request.resource.data.amount is number
+                    && request.resource.data.amount > 0
+                    && request.resource.data.amount <= 100000;
+      allow update: if !changedKeys().hasAny(['authId', 'amount', 'createdAt']);
+      allow delete: if false;
+    }
+    match /Cashbacks/{doc} {
+      allow read: if true;
+      allow create: if request.resource.data.status == 'requested'
+                    && request.resource.data.amount is number
+                    && request.resource.data.amount > 0
+                    && request.resource.data.amount <= 100000;
+      allow update: if !changedKeys().hasAny(['authId', 'amount', 'createdAt']);
+      allow delete: if false;
+    }
+
+    // --------------------------------------------- collection group queries
+    //
+    // `match /{collection}/{document=**}` binds the FIRST path segment only
+    // and so does NOT cover collectionGroup() reads. Omitting these denied 54
+    // queries in 45 minutes on 2026-11-16. Each group must be named; Firestore
+    // has no wildcard for a group's collection name.
+    //
+    // None of these is in isLocked() — a group match on a locked name would
+    // re-open it, because {path=**} also matches zero segments.
+
+    match /{path=**}/Bookings/{bookingId} {
+      allow read, write: if true;
+    }
+    match /{path=**}/messages/{messageId} {
+      allow read, write: if true;
+    }
+    match /{path=**}/servicemen/{servicemanId} {
+      allow read, write: if true;
+    }
+    match /{path=**}/workers/{workerId} {
+      allow read, write: if true;
+    }
+  }
+}

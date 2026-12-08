@@ -1,0 +1,4 @@
+
+# Local Postgres data dir and its connection string — never committed.
+.pgdata/
+.env.local

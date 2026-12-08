@@ -1,0 +1,64 @@
+# Publish @eco/* to GitHub Packages.
+#
+# ADR-0001: the apps stay in their own repositories and consume the shared code
+# as versioned packages. This is what makes that work.
+#
+# Free: GitHub Packages costs nothing for private packages on a private repo.
+#
+# Triggered by a tag, not by a push to main. A publish is a release, and an
+# accidental one cannot be unpublished — npm versions are immutable, so a bad
+# number is burned permanently.
+
+name: Publish packages
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Pack only, publish nothing"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          registry-url: https://npm.pkg.github.com
+          scope: "@eco"
+
+      - run: pnpm install --frozen-lockfile=false
+
+      # Nothing ships that does not compile and pass its tests. A broken
+      # published version is worse than a late one: every app that upgrades
+      # inherits it, and the version cannot be taken back.
+      - name: Build
+        run: pnpm run build
+
+      - name: Test
+        run: pnpm -r run test
+
+      - name: Publish
+        if: ${{ github.event_name == 'push' || inputs.dry_run == false }}
+        run: pnpm -r --filter "./packages/*" publish --access restricted --no-git-checks
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Dry run (pack only)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: pnpm -r --filter "./packages/*" pack

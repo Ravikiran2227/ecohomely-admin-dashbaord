@@ -1,0 +1,14 @@
+{
+  "name": "ecohomely",
+  "private": true,
+  "packageManager": "pnpm@9.15.9",
+  "scripts": {
+    "build": "pnpm -r run build",
+    "typecheck": "pnpm -r run typecheck",
+    "test": "pnpm -r run test",
+    "dev:api": "pnpm --filter @eco/api dev"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2"
+  }
+}

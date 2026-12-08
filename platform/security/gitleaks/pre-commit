@@ -1,0 +1,53 @@
+#!/bin/sh
+#
+# Ecohomely pre-commit secret scan.
+#
+# Install with security/gitleaks/install.ps1, which points core.hooksPath at
+# the directory holding this file in each repository.
+#
+# Scans only what is STAGED, so it is fast enough to run on every commit.
+# Exit non-zero blocks the commit.
+
+set -e
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo ""
+  echo "  ! gitleaks is not installed - secret scanning SKIPPED."
+  echo "    Install:  winget install gitleaks        (Windows)"
+  echo "              brew install gitleaks          (macOS)"
+  echo ""
+  echo "    This hook is failing open on purpose: blocking every commit on a"
+  echo "    missing tool gets the hook deleted. The CI job does not fail open."
+  echo ""
+  exit 0
+fi
+
+CONFIG=""
+if [ -f ".gitleaks.toml" ]; then
+  CONFIG="--config .gitleaks.toml"
+fi
+
+echo "Scanning staged changes for secrets..."
+
+# shellcheck disable=SC2086
+if ! gitleaks protect --staged --redact --no-banner $CONFIG; then
+  echo ""
+  echo "  ========================================================="
+  echo "   COMMIT BLOCKED - a possible secret was found above."
+  echo "  ========================================================="
+  echo ""
+  echo "  If it IS a secret:"
+  echo "    1. Remove it from the file and use an env var or Secret Manager."
+  echo "    2. Treat the value as COMPROMISED and rotate it. Staging a secret"
+  echo "       means it has been on disk; assume it leaked."
+  echo ""
+  echo "  If it is a false positive, add a narrow allowlist entry to"
+  echo "  .gitleaks.toml, or append this to the line:   # gitleaks:allow"
+  echo ""
+  echo "  Do NOT bypass with --no-verify."
+  echo ""
+  exit 1
+fi
+
+echo "No secrets detected in staged changes."
+exit 0

@@ -8,11 +8,20 @@ export default defineConfig(({ mode }) => {
   // into the bundle. The resolved block is stamped in through `define`, which is what
   // `src/config/env.js` reads. Unset means production.
   //
-  // `loadEnv` with an empty prefix reads `.env`, `.env.local` and `.env.[mode]`, then
-  // lets a real shell variable override them — so `APP_ENV=dev npm run dev` wins over a
-  // stale `.env`. Nothing from this object reaches the bundle; only `APP_ENV` is read.
+  // `loadEnv` with an empty prefix reads `.env`, `.env.local` and `.env.[mode]`.
+  // `--mode dev` is the explicit development command used by npm run dev:dev and
+  // npm run build:dev, so it must win over a stale APP_ENV=prod in .env. Conversely,
+  // Vite's ordinary development/production modes are always production here. This
+  // makes both paths deterministic and prevents a hidden machine-level dotenv value
+  // from changing where a dashboard build sends data.
+  // Nothing from this object reaches the bundle; only the resolved environment is read.
   const fileEnv = loadEnv(mode, process.cwd(), '')
-  const { name, config } = resolveEnv({ appEnv: fileEnv.APP_ENV, mode })
+  const appEnv = mode === 'dev'
+    ? 'dev'
+    : (mode === 'development' || mode === 'production' || mode === 'prod')
+      ? 'prod'
+      : fileEnv.APP_ENV
+  const { name, config } = resolveEnv({ appEnv, mode })
 
   return {
     plugins: [react()],

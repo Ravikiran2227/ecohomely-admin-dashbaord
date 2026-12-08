@@ -293,6 +293,8 @@ export default function AccountDeletions() {
     try {
       await accountDeletionsApi.updateRequest(id, { status, requestStatus: status })
       await loadRequests()
+    } catch (err) {
+      setError(err?.message || 'Unable to update this request.')
     } finally {
       setSavingId('')
     }

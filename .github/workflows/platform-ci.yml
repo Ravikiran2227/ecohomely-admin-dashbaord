@@ -75,7 +75,8 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          # firebase-tools 14+ expects JDK 21 for the Firestore emulator.
+          java-version: 21
 
       - name: Install
         working-directory: platform/security

@@ -120,7 +120,7 @@ function canonicalDocumentKind(document = {}) {
   if (/\bpan\b|pan[-_ ]?card|pancard/.test(text)) return 'pan'
   // RC book before /certificat/ so registrationCertificate is not swallowed into certificates.
   if (/(^|[-_ ])rc([-_ ]|$)|rc[-_ ]?book|rcbook|vehicle[-_ ]?rc|vehicle[-_ ]?registration|registration[-_ ]?(certificate|book|card)|owner[-_ ]?book|\bvrc\b/.test(text)) {
-    return 'rcBook'
+    return /back|rear|reverse/.test(text) ? 'rcBookBack' : 'rcBook'
   }
   if (/experience/.test(text)) return 'experienceLetter'
   if (/govt|government|skill/.test(text)) return 'govtSkillCertificate'
@@ -138,6 +138,7 @@ function documentDisplayName(kind, fallback) {
     drivingLicenseBack: 'Driving License (Back)',
     pan: 'PAN Card',
     rcBook: 'RC Book',
+    rcBookBack: 'RC Book (Back)',
     experienceLetter: 'Experience Letter',
     govtSkillCertificate: 'Govt Skill Certificate',
     certificates: 'Certificates',
@@ -216,6 +217,10 @@ function mergeDocument(previous = {}, next = {}) {
 
 function isAadhaarLikeAsset(value = '') {
   return /aadhaar|aadhar|adhaar|adhar/i.test(String(value || ''))
+}
+
+function isRcBookLikeAsset(value = '') {
+  return /(^|[-_ /\.])rc([-_ /\.]|$)|rc[-_ ]?book|rcbook|vehicle[-_ ]?rc|vehicle[-_ ]?registration|registration[-_ ]?(certificate|book|card)|owner[-_ ]?book|\bvrc\b/i.test(String(value || ''))
 }
 
 function isProfileImageLikeAsset(value = '') {
@@ -383,6 +388,176 @@ function directAadhaarDocument(documents = [], worker = {}) {
   }
 }
 
+function rcBookSideLabel(value = '', index = 0) {
+  const text = String(value || '').toLowerCase()
+  if (/back|rear|reverse/.test(text)) return 'RC Book (Back)'
+  if (/front|obverse/.test(text)) return 'RC Book (Front)'
+  return index === 0 ? 'RC Book (Front)' : `RC Book (${index + 1})`
+}
+
+function rcBookDocumentFromValue(value, index = 0, hint = '') {
+  if (!value) return null
+  if (typeof value === 'string') {
+    return value ? {
+      key: /back|rear|reverse/i.test(hint) ? 'rcBookBack' : 'rcBook',
+      name: rcBookSideLabel(hint || value, index),
+      url: value,
+      src: value,
+      isImage: !/\.pdf(\?|#|$)/i.test(value),
+      status: 'Uploaded',
+    } : null
+  }
+  if (typeof value !== 'object') return null
+  const url = value.url || value.src || value.downloadUrl || value.downloadURL || value.fileUrl || value.path || value.filePath || ''
+  if (!url) return null
+  const identity = [hint, value.key, value.type, value.name, value.fileName, value.side, value.label, url].filter(Boolean).join(' ')
+  return {
+    ...value,
+    key: /back|rear|reverse/i.test(identity) ? 'rcBookBack' : 'rcBook',
+    name: value.name || value.fileName || rcBookSideLabel(identity, index),
+    url,
+    src: value.src || value.url || url,
+    fileName: value.fileName || value.name || `rc-book-${index + 1}`,
+    isImage: value.isImage !== false && !/\.pdf(\?|#|$)/i.test(url),
+    status: 'Uploaded',
+  }
+}
+
+function collectRcBookDocuments(documents = [], worker = {}) {
+  const frontCandidates = [
+    worker.rcBookFront,
+    worker.rcBookFrontUrl,
+    worker.rcBookFrontImage,
+    worker.rcFront,
+    worker.rcFrontUrl,
+    worker.rcFrontImage,
+    worker.vehicleRcFront,
+    worker.vehicleRcFrontUrl,
+    worker.registrationCertificateFront,
+  ]
+  const backCandidates = [
+    worker.rcBookBack,
+    worker.rcBookBackUrl,
+    worker.rcBookBackImage,
+    worker.rcBack,
+    worker.rcBackUrl,
+    worker.rcBackImage,
+    worker.vehicleRcBack,
+    worker.vehicleRcBackUrl,
+    worker.registrationCertificateBack,
+    worker.rcBookRear,
+    worker.rcRear,
+  ]
+  const sharedCandidates = [
+    worker.rcBook,
+    worker.rcBookUrl,
+    worker.rcBookURL,
+    worker.rc_book,
+    worker.rcbook,
+    worker.rcUrl,
+    worker.rcURL,
+    worker.rcImage,
+    worker.rcPhoto,
+    worker.rcFile,
+    worker.rcDocument,
+    worker.vehicleRc,
+    worker.vehicleRC,
+    worker.vehicle_rc,
+    worker.vehicleRcUrl,
+    worker.vehicleRcURL,
+    worker.vehicleRegistration,
+    worker.vehicleRegistrationUrl,
+    worker.vehicleRegistrationCertificate,
+    worker.registrationCertificate,
+    worker.registrationCertificateUrl,
+    worker.registrationBook,
+    worker.ownerBook,
+    worker.ownerBookUrl,
+  ]
+
+  const output = []
+  const visit = (value, hint = '') => {
+    if (!value) return
+    if (Array.isArray(value)) {
+      value.forEach((item, index) => visit(item, hint || String(index)))
+      return
+    }
+    if (typeof value === 'object') {
+      const nested = [
+        ['front', value.front],
+        ['front', value.frontSide],
+        ['front', value.frontImage],
+        ['front', value.frontUrl],
+        ['back', value.back],
+        ['back', value.backSide],
+        ['back', value.backImage],
+        ['back', value.backUrl],
+        ['', value.files],
+        ['', value.file],
+        ['', value.images],
+        ['', value.documents],
+        ['', value.photos],
+      ]
+      const hasSides = nested.some(([, child]) => Boolean(child))
+      if (hasSides) {
+        nested.forEach(([sideHint, child]) => visit(child, sideHint || hint))
+        // Only fall through to the object itself when it also carries a direct URL.
+        if (!(value.url || value.src || value.downloadUrl || value.downloadURL || value.fileUrl || value.path || value.filePath)) return
+      }
+    }
+    const doc = rcBookDocumentFromValue(value, output.length, hint)
+    if (doc) output.push(doc)
+  }
+
+  frontCandidates.forEach((value) => visit(value, 'front'))
+  backCandidates.forEach((value) => visit(value, 'back'))
+  sharedCandidates.forEach((value) => visit(value, ''))
+  documents.forEach((document) => {
+    const identity = [
+      document.key,
+      document.type,
+      document.name,
+      document.fileName,
+      document.path,
+      document.filePath,
+      document.storagePath,
+      document.url,
+      document.src,
+      firebaseStoragePath(document.url || document.src || document.downloadURL || document.downloadUrl),
+    ].filter(Boolean).join(' ')
+    if (isRcBookLikeAsset(identity)) visit(document, identity)
+  })
+
+  const byAsset = new Map()
+  output.forEach((document, index) => {
+    const url = document.url || document.src || document.path || document.filePath || ''
+    const signature = normalizeAssetIdentity(url) || `${document.fileName || document.name || 'rc-book'}-${index}`
+    if (!byAsset.has(signature)) byAsset.set(signature, documentWithUploadStatus(document))
+  })
+
+  // Prefer Front then Back ordering when both sides are present.
+  return [...byAsset.values()].sort((left, right) => {
+    const leftBack = /back|rear|reverse/i.test(`${left.key || ''} ${left.name || ''} ${left.fileName || ''}`) ? 1 : 0
+    const rightBack = /back|rear|reverse/i.test(`${right.key || ''} ${right.name || ''} ${right.fileName || ''}`) ? 1 : 0
+    return leftBack - rightBack
+  })
+}
+
+function directRcBookDocument(documents = [], worker = {}) {
+  const rcDocuments = collectRcBookDocuments(documents, worker)
+  if (!rcDocuments.length) return null
+  const first = rcDocuments[0]
+  return {
+    ...first,
+    key: 'rcBook',
+    name: 'RC Book',
+    description: rcDocuments.length > 1
+      ? `${rcDocuments.length} RC Book images uploaded (front and back).`
+      : 'RC Book image uploaded.',
+    gallery: rcDocuments,
+  }
+}
+
 function documentToProfessionMedia(document = {}, index = 0) {
   const identity = [
     document.url,
@@ -397,7 +572,7 @@ function documentToProfessionMedia(document = {}, index = 0) {
     document.type,
   ].filter(Boolean).join(' ')
 
-  if (!isProfessionMediaLikeAsset(identity) || isAadhaarLikeAsset(identity) || isProfileImageLikeAsset(identity)) return null
+  if (!isProfessionMediaLikeAsset(identity) || isAadhaarLikeAsset(identity) || isRcBookLikeAsset(identity) || isProfileImageLikeAsset(identity)) return null
 
   return {
     ...document,
@@ -467,7 +642,7 @@ function documentHasAsset(document = {}) {
 // When Firestore already provides one of these, stale files still sitting in
 // Firebase Storage (the partner app uploads with a timestamped name and never
 // deletes the old file) must not override or duplicate it.
-const SINGLE_SLOT_KINDS = new Set(['aadhaar', 'drivingLicense', 'drivingLicenseBack', 'pan', 'rcBook', 'photo', 'experienceLetter', 'govtSkillCertificate'])
+const SINGLE_SLOT_KINDS = new Set(['aadhaar', 'drivingLicense', 'drivingLicenseBack', 'pan', 'rcBook', 'rcBookBack', 'photo', 'experienceLetter', 'govtSkillCertificate'])
 
 function documentTimestamp(document = {}) {
   const raw = document.updatedAt ?? document.uploadedAt ?? document.lastModified
@@ -539,6 +714,14 @@ function withRequiredDocumentCards(documents = [], worker = {}) {
   const aadhaarDocument = directAadhaarDocument(documents, worker)
   if (aadhaarDocument) byKind.set('aadhaar', documentWithUploadStatus(aadhaarDocument))
   else byKind.delete('aadhaar')
+  const rcBookDocument = directRcBookDocument(documents, worker)
+  if (rcBookDocument) {
+    byKind.set('rcBook', documentWithUploadStatus(rcBookDocument))
+    byKind.delete('rcBookBack')
+  } else {
+    byKind.delete('rcBook')
+    byKind.delete('rcBookBack')
+  }
   if (mediaDocuments.length > 0) byKind.set('previousWorkPhotos', workPhotoGalleryDocument(mediaDocuments))
   const required = REQUIRED_DOCUMENT_SLOTS.map((slot) => documentWithUploadStatus(byKind.get(slot.key) || {
     key: slot.key,
@@ -548,10 +731,13 @@ function withRequiredDocumentCards(documents = [], worker = {}) {
     description: `${slot.name} is not uploaded.`,
   }))
   const hasAadhaar = documentHasAsset(byKind.get('aadhaar') || {})
+  const hasRcBook = documentHasAsset(byKind.get('rcBook') || {})
   const extras = unique.filter((document) => {
     const kind = canonicalDocumentKind(document)
     if (REQUIRED_DOCUMENT_SLOTS.some((slot) => slot.key === kind)) return false
     if (kind === 'photo') return false
+    if (kind === 'rcBookBack') return false
+    if (hasRcBook && isRcBookLikeAsset([document.key, document.name, document.fileName, document.path, document.url, document.src].filter(Boolean).join(' '))) return false
     if (hasAadhaar && genericDocumentGroup(document.fileName || document.name || document.path || document.filePath || firebaseStoragePath(document.url || document.src))) return false
     return true
   })
@@ -586,17 +772,28 @@ function documentUrlPatch(document = {}, url = '') {
       aadhaarImageUrl: url,
     }
   }
-  if (kind === 'rcBook') {
-    return {
-      rcBook: url,
-      rcBookUrl: url,
-      rcBookURL: url,
-      rc_book: url,
-      rcUrl: url,
-      vehicleRc: url,
-      vehicleRcUrl: url,
-      registrationCertificate: url,
-    }
+  if (kind === 'rcBook' || kind === 'rcBookBack') {
+    const isBack = kind === 'rcBookBack'
+    return isBack
+      ? {
+          rcBookBack: url,
+          rcBookBackUrl: url,
+          rcBack: url,
+          rcBackUrl: url,
+          vehicleRcBack: url,
+          vehicleRcBackUrl: url,
+          registrationCertificateBack: url,
+        }
+      : {
+          rcBook: url,
+          rcBookUrl: url,
+          rcBookURL: url,
+          rc_book: url,
+          rcUrl: url,
+          vehicleRc: url,
+          vehicleRcUrl: url,
+          registrationCertificate: url,
+        }
   }
   if (kind === 'photo') {
     return {

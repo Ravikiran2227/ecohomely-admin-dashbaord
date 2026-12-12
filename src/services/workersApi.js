@@ -477,6 +477,19 @@ function makeDocument(key, name, value, status = 'Uploaded') {
 
 function documentFromEntry(key, value) {
   if (Array.isArray(value)) return value.map((item, index) => documentFromEntry(`${key}-${index + 1}`, item)).filter(Boolean)
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const sideEntries = [
+      ['front', value.front ?? value.frontSide ?? value.frontImage ?? value.frontUrl],
+      ['back', value.back ?? value.backSide ?? value.backImage ?? value.backUrl],
+    ].filter(([, sideValue]) => sideValue)
+    if (sideEntries.length) {
+      const sides = sideEntries.flatMap(([side, sideValue]) => documentFromEntry(`${key}-${side}`, sideValue)).filter(Boolean)
+      const direct = documentUrlFromObject(value)
+        ? makeDocument(key, humanizeDocumentName(key), value)
+        : null
+      return [...sides, ...(direct?.url ? [direct] : [])]
+    }
+  }
   if (!isFileLikeValue(value)) return null
   const document = makeDocument(key, humanizeDocumentName(key), value)
   return document?.url || document?.status !== 'Missing' ? document : null
@@ -528,7 +541,16 @@ function normalizeDocuments(worker = {}) {
     ['experienceLetter', 'Experience Letter', firstValue(worker.experienceLetter, worker.experienceLetterUrl, worker.experienceLetterURL, worker.experienceLetterFile, worker.experienceCertificate, worker.experienceCertificateUrl)],
     ['govtSkillCertificate', 'Govt Skill Certificate', firstValue(worker.govtSkillCertificate, worker.govtSkillCertificateUrl, worker.govtSkillCertificateURL, worker.governmentSkillCertificate, worker.governmentSkillCertificateUrl, worker.skillCertificate, worker.skillCertificateUrl)],
     ['certificates', 'Certificates', firstValue(worker.certificateUrl, worker.certificatesUrl, worker.certificates, worker.certificate, worker.trainingCertificate)],
-    ['rcBook', 'RC Book', firstValue(
+    ['rcBook', 'RC Book (Front)', firstValue(
+      worker.rcBookFront,
+      worker.rcBookFrontUrl,
+      worker.rcBookFrontImage,
+      worker.rcFront,
+      worker.rcFrontUrl,
+      worker.rcFrontImage,
+      worker.vehicleRcFront,
+      worker.vehicleRcFrontUrl,
+      worker.registrationCertificateFront,
       worker.rcBook,
       worker.rcBookUrl,
       worker.rcBookURL,
@@ -553,6 +575,25 @@ function normalizeDocuments(worker = {}) {
       worker.registrationBook,
       worker.ownerBook,
       worker.ownerBookUrl,
+    )],
+    ['rcBookBack', 'RC Book (Back)', firstValue(
+      worker.rcBookBack,
+      worker.rcBookBackUrl,
+      worker.rcBookBackImage,
+      worker.rcBack,
+      worker.rcBackUrl,
+      worker.rcBackImage,
+      worker.vehicleRcBack,
+      worker.vehicleRcBackUrl,
+      worker.registrationCertificateBack,
+      worker.rcBookRear,
+      worker.rcRear,
+      worker.rcBook?.back,
+      worker.rcBook?.backSide,
+      worker.rcBook?.backUrl,
+      worker.vehicleRc?.back,
+      worker.vehicleRc?.backSide,
+      worker.registrationCertificate?.back,
     )],
   ]
 

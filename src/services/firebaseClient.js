@@ -667,7 +667,7 @@ function documentLabelFromPath(path = '') {
   if (/aadhaar|aadhar|adhaar|adhar/.test(text)) return ['aadhaar', 'Aadhaar']
   if (/\bpan\b|pan-card|pancard/.test(text)) return ['pan', 'PAN Card']
   if (/(^|[-_/ ])rc([-_/ ]|$)|rc[-_]?book|rcbook|vehicle[-_]?rc|vehicle[-_]?registration|registration[-_]?(certificate|book|card)|owner[-_]?book|\bvrc\b/.test(text)) {
-    return ['rcBook', 'RC Book']
+    return /back|rear|reverse/.test(text) ? ['rcBookBack', 'RC Book (Back)'] : ['rcBook', 'RC Book (Front)']
   }
   if (/experience/.test(text)) return ['experienceLetter', 'Experience Letter']
   if (/govt|government|skill/.test(text)) return ['govtSkillCertificate', 'Govt Skill Certificate']

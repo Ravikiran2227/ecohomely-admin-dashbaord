@@ -279,7 +279,17 @@ export const DocumentCard = memo(function DocumentCard({ document, onEdit, onDel
   const gallery = Array.isArray(document.gallery) ? document.gallery : []
   const activeGalleryItem = gallery[activeGalleryIndex] || document
   const previewDocument = gallery.length ? activeGalleryItem : document
-  const previewUrl = document.url || document.src || document.downloadUrl || document.downloadURL || document.fileUrl || ''
+  const previewUrl = previewDocument.url
+    || previewDocument.src
+    || previewDocument.downloadUrl
+    || previewDocument.downloadURL
+    || previewDocument.fileUrl
+    || document.url
+    || document.src
+    || document.downloadUrl
+    || document.downloadURL
+    || document.fileUrl
+    || ''
 
   return (
     <div className="smooth-card rounded-2xl border border-[var(--border-main)] bg-[var(--card-bg)] p-4 shadow-[0_10px_24px_rgba(15,23,42,0.04)]">

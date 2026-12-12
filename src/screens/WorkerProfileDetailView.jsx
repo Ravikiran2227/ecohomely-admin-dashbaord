@@ -118,6 +118,10 @@ function canonicalDocumentKind(document = {}) {
     return /back|rear|reverse/.test(text) ? 'drivingLicenseBack' : 'drivingLicense'
   }
   if (/\bpan\b|pan[-_ ]?card|pancard/.test(text)) return 'pan'
+  // RC book before /certificat/ so registrationCertificate is not swallowed into certificates.
+  if (/(^|[-_ ])rc([-_ ]|$)|rc[-_ ]?book|rcbook|vehicle[-_ ]?rc|vehicle[-_ ]?registration|registration[-_ ]?(certificate|book|card)|owner[-_ ]?book|\bvrc\b/.test(text)) {
+    return 'rcBook'
+  }
   if (/experience/.test(text)) return 'experienceLetter'
   if (/govt|government|skill/.test(text)) return 'govtSkillCertificate'
   if (/previous|work[-_ ]?photo|portfolio/.test(text)) return 'previousWorkPhotos'
@@ -133,6 +137,7 @@ function documentDisplayName(kind, fallback) {
     drivingLicense: 'Driving License',
     drivingLicenseBack: 'Driving License (Back)',
     pan: 'PAN Card',
+    rcBook: 'RC Book',
     experienceLetter: 'Experience Letter',
     govtSkillCertificate: 'Govt Skill Certificate',
     certificates: 'Certificates',
@@ -447,6 +452,7 @@ function uniqueDocuments(documents = []) {
 
 const REQUIRED_DOCUMENT_SLOTS = [
   { key: 'aadhaar', name: 'Aadhaar Card' },
+  { key: 'rcBook', name: 'RC Book' },
   { key: 'experienceLetter', name: 'Experience Letter' },
   { key: 'govtSkillCertificate', name: 'Govt Skill Certificate' },
   { key: 'certificates', name: 'Certificates' },
@@ -461,7 +467,7 @@ function documentHasAsset(document = {}) {
 // When Firestore already provides one of these, stale files still sitting in
 // Firebase Storage (the partner app uploads with a timestamped name and never
 // deletes the old file) must not override or duplicate it.
-const SINGLE_SLOT_KINDS = new Set(['aadhaar', 'drivingLicense', 'drivingLicenseBack', 'pan', 'photo', 'experienceLetter', 'govtSkillCertificate'])
+const SINGLE_SLOT_KINDS = new Set(['aadhaar', 'drivingLicense', 'drivingLicenseBack', 'pan', 'rcBook', 'photo', 'experienceLetter', 'govtSkillCertificate'])
 
 function documentTimestamp(document = {}) {
   const raw = document.updatedAt ?? document.uploadedAt ?? document.lastModified
@@ -578,6 +584,18 @@ function documentUrlPatch(document = {}, url = '') {
       aadhaarURL: url,
       aadhaarImage: url,
       aadhaarImageUrl: url,
+    }
+  }
+  if (kind === 'rcBook') {
+    return {
+      rcBook: url,
+      rcBookUrl: url,
+      rcBookURL: url,
+      rc_book: url,
+      rcUrl: url,
+      vehicleRc: url,
+      vehicleRcUrl: url,
+      registrationCertificate: url,
     }
   }
   if (kind === 'photo') {

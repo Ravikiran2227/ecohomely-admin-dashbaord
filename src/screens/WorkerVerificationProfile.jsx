@@ -239,6 +239,7 @@ function proofDocumentName(document = {}) {
   const kind = proofDocumentKind(document)
   if (kind === 'aadhaar') return 'Aadhaar'
   if (kind === 'drivingLicense') return 'Driving License'
+  if (kind === 'rcBook') return 'RC Book'
   if (kind === 'profilePhoto') return 'Profile Photo'
   if (kind === 'certification') return 'Certification'
   const name = document.name || document.fileName || document.key || 'Document'
@@ -251,6 +252,7 @@ function proofDocumentKind(document = {}) {
   const text = documentText(document)
   if (/license|licence|driving|driver|(^|[-_ ])dl($|[-_ ])/.test(text) || /drivinglicense|drivinglicence/.test(key)) return 'drivingLicense'
   if (/aadhaar|aadhar|adhaar|adhar/.test(text)) return 'aadhaar'
+  if (/(^|[-_ ])rc([-_ ]|$)|rc[-_ ]?book|rcbook|vehicle[-_ ]?rc|vehicle[-_ ]?registration|registration[-_ ]?(certificate|book|card)|owner[-_ ]?book|\bvrc\b/.test(text) || key === 'rcbook') return 'rcBook'
   if (/profilephoto|profile_photo|profile[-_ ]?picture|profile[-_ ]?image|avatar/.test(text) || key === 'photo' || key === 'profilephoto' || name === 'profile photo') return 'profilePhoto'
   if (/certificat|certification|experience|govt|government|skill|training/.test(text)) return 'certification'
   return ''
@@ -260,6 +262,7 @@ function normalizeProofDocuments(documents = []) {
   const slots = [
     { key: 'aadhaar', name: 'Aadhaar', pattern: /aadhaar|aadhar|adhaar|adhar/ },
     { key: 'drivingLicense', name: 'Driving License', pattern: /license|licence|driving|driver|(^|[-_ ])dl($|[-_ ])/ },
+    { key: 'rcBook', name: 'RC Book', pattern: /(^|[-_ ])rc([-_ ]|$)|rc[-_ ]?book|rcbook|vehicle[-_ ]?rc|vehicle[-_ ]?registration|registration[-_ ]?(certificate|book|card)|owner[-_ ]?book|\bvrc\b/ },
     { key: 'profilePhoto', name: 'Profile Photo', pattern: /profilephoto|profile[-_ ]?photo|profile[-_ ]?picture|profile[-_ ]?image|avatar/ },
     { key: 'certification', name: 'Certification', pattern: /certificat|certification|experience|govt|government|skill|training/ },
   ]

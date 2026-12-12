@@ -666,6 +666,9 @@ function documentLabelFromPath(path = '') {
   if (/licen[cs]e|driving|driver|dl(?:[_-]|\b)/.test(text)) return ['license', 'Driving License']
   if (/aadhaar|aadhar|adhaar|adhar/.test(text)) return ['aadhaar', 'Aadhaar']
   if (/\bpan\b|pan-card|pancard/.test(text)) return ['pan', 'PAN Card']
+  if (/(^|[-_/ ])rc([-_/ ]|$)|rc[-_]?book|rcbook|vehicle[-_]?rc|vehicle[-_]?registration|registration[-_]?(certificate|book|card)|owner[-_]?book|\bvrc\b/.test(text)) {
+    return ['rcBook', 'RC Book']
+  }
   if (/experience/.test(text)) return ['experienceLetter', 'Experience Letter']
   if (/govt|government|skill/.test(text)) return ['govtSkillCertificate', 'Govt Skill Certificate']
   if (/certificate|certification|training/.test(text)) return ['certificates', 'Certificates']
@@ -689,7 +692,7 @@ function isProfileAssetPath(path = '') {
 
 function isHiddenOrMediaDocumentPath(path = '') {
   const text = String(path || '').toLowerCase()
-  return /profile_docs|profile[-_ ]?docs|hidden[-_ ]?documents|hidden_documents|media|documents|aadhaar|aadhar|adhaar|adhar/.test(text) && !isProfileAssetPath(text)
+  return /profile_docs|profile[-_ ]?docs|hidden[-_ ]?documents|hidden_documents|media|documents|aadhaar|aadhar|adhaar|adhar|rcbook|rc[_-]?book|vehicle[_-]?rc|registration[_-]?(certificate|book)/.test(text) && !isProfileAssetPath(text)
 }
 
 function uniqueFiles(files = []) {
@@ -738,8 +741,12 @@ export async function resolveWorkerStorageFiles(worker = {}) {
     'aadhaar',
     'aadhar',
     'Aadhaar',
+    'rcBook',
+    'rc_book',
+    'rcbook',
+    'vehicleRc',
   ]
-  const suffixes = ['', 'documents', 'hiddenDocuments', 'hidden_documents', 'profile_docs', 'media', 'professionMedia', 'profession_media', 'aadhaar', 'aadhar']
+  const suffixes = ['', 'documents', 'hiddenDocuments', 'hidden_documents', 'profile_docs', 'media', 'professionMedia', 'profession_media', 'aadhaar', 'aadhar', 'rcBook', 'rc_book', 'rcbook', 'vehicleRc']
   const directFolders = keys.flatMap((key) => roots.flatMap((root) => suffixes.map((suffix) => suffix ? `${root}/${key}/${suffix}` : `${root}/${key}`)))
   const directMatches = await Promise.all(directFolders.map((folder) => filesInFolder(folder)))
   const files = uniqueFiles(directMatches.flat())

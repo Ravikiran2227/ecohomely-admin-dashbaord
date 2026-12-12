@@ -296,6 +296,7 @@ const CORRECTION_FIELD_OPTIONS = [
   ['documents', 'Certificates (uploads)'],
   ['aadharCard', 'Aadhaar card'],
   ['drivingLicense', 'Driving license'],
+  ['rcBook', 'RC Book'],
 ]
 
 function hasProfileUpdate(worker = {}) {

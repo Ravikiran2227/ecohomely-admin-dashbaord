@@ -72,6 +72,7 @@ export function buildDocumentCards(worker) {
   const defaults = [
     lookup('aadhaar', 'Aadhaar'),
     lookup('pan', 'PAN Card'),
+    lookup('rcBook', 'RC Book'),
     lookup('photo', 'Profile Photo'),
     lookup('experienceLetter', 'Experience Letter'),
     lookup('govtSkillCertificate', 'Govt Skill Certificate'),

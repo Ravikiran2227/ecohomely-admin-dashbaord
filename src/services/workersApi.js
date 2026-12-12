@@ -444,7 +444,7 @@ function isFileLikeValue(value) {
 }
 
 function isDocumentFieldName(key = '') {
-  return /(aadhaar|aadhar|pan|photo|image|avatar|certificate|document|doc|file|letter|license|licence|proof|pdf|resume|idcard|id_card|skill|experience|government|govt)/i.test(key)
+  return /(aadhaar|aadhar|pan|photo|image|avatar|certificate|document|doc|file|letter|license|licence|proof|pdf|resume|idcard|id_card|skill|experience|government|govt|rcbook|rc[_-]?book|(^|[_-])rc([_-]|url|image|photo|file|document|book|$)|vehicle[_-]?rc|vehicle[_-]?registration|owner[_-]?book|registration[_-]?(certificate|book|card))/i.test(key)
 }
 
 function makeDocument(key, name, value, status = 'Uploaded') {
@@ -528,6 +528,32 @@ function normalizeDocuments(worker = {}) {
     ['experienceLetter', 'Experience Letter', firstValue(worker.experienceLetter, worker.experienceLetterUrl, worker.experienceLetterURL, worker.experienceLetterFile, worker.experienceCertificate, worker.experienceCertificateUrl)],
     ['govtSkillCertificate', 'Govt Skill Certificate', firstValue(worker.govtSkillCertificate, worker.govtSkillCertificateUrl, worker.govtSkillCertificateURL, worker.governmentSkillCertificate, worker.governmentSkillCertificateUrl, worker.skillCertificate, worker.skillCertificateUrl)],
     ['certificates', 'Certificates', firstValue(worker.certificateUrl, worker.certificatesUrl, worker.certificates, worker.certificate, worker.trainingCertificate)],
+    ['rcBook', 'RC Book', firstValue(
+      worker.rcBook,
+      worker.rcBookUrl,
+      worker.rcBookURL,
+      worker.rc_book,
+      worker.rcbook,
+      worker.rcUrl,
+      worker.rcURL,
+      worker.rcImage,
+      worker.rcPhoto,
+      worker.rcFile,
+      worker.rcDocument,
+      worker.vehicleRc,
+      worker.vehicleRC,
+      worker.vehicle_rc,
+      worker.vehicleRcUrl,
+      worker.vehicleRcURL,
+      worker.vehicleRegistration,
+      worker.vehicleRegistrationUrl,
+      worker.vehicleRegistrationCertificate,
+      worker.registrationCertificate,
+      worker.registrationCertificateUrl,
+      worker.registrationBook,
+      worker.ownerBook,
+      worker.ownerBookUrl,
+    )],
   ]
 
   aliases.forEach(([key, name, value]) => {

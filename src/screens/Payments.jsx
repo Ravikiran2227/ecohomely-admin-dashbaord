@@ -360,36 +360,38 @@ function getWorkerProfession(worker = {}) {
   ))
 }
 
-function getWorkerPaymentStatus(worker = {}) {
-  const value = firstText(
-    worker.paid,
-    worker.isPaid,
-    worker.havePaid,
-    worker.hasPaid,
-    worker.paymentDone,
-    worker.subscriptionPaid,
-    worker.paymentStatus,
-    worker.planStatus,
-    worker.subscriptionStatus,
+function workerHasPaidOnboardingFee(worker = {}) {
+  // Partner app sometimes writes paymentStatus:'completed' + paymentCompletedAt
+  // while leaving havePaid:false (and amountPaid:0). Treat any positive paid
+  // signal as Paid — do not short-circuit on the first false boolean.
+  const paymentStatus = String(
+    firstText(worker.paymentStatus, worker.planStatus, worker.subscriptionStatus, readPath(worker, 'payment.status')) ?? '',
+  ).toLowerCase()
+  return Boolean(
+    worker.havePaid === true
+    || worker.hasPaid === true
+    || worker.isPaid === true
+    || worker.paid === true
+    || worker.paymentDone === true
+    || worker.subscriptionPaid === true
+    || readPath(worker, 'payment.paid') === true
+    || readPath(worker, 'payment.havePaid') === true
+    || readPath(worker, 'subscription.paid') === true
+    || ['paid', 'yes', 'true', 'success', 'successful', 'completed', 'complete', 'active', 'verified'].includes(paymentStatus)
   )
-  const raw = String(value ?? '').toLowerCase()
-  if (value === true || ['paid', 'yes', 'true', 'success', 'successful', 'completed', 'complete', 'active', 'verified'].includes(raw)) return 'Paid'
-  if (['failed', 'failure', 'rejected', 'reject', 'cancelled', 'canceled'].includes(raw)) return 'Failed'
-  if (value === false || ['no', 'false', 'not paid', 'unpaid', 'inactive'].includes(raw)) return 'Not Paid'
+}
+
+function getWorkerPaymentStatus(worker = {}) {
+  const paymentStatus = String(
+    firstText(worker.paymentStatus, worker.planStatus, worker.subscriptionStatus, readPath(worker, 'payment.status')) ?? '',
+  ).toLowerCase()
+  if (workerHasPaidOnboardingFee(worker)) return 'Paid'
+  if (['failed', 'failure', 'rejected', 'reject', 'cancelled', 'canceled'].includes(paymentStatus)) return 'Failed'
   return 'Not Paid'
 }
 
 function getOnboardingFeeInfo(worker = {}) {
-  const paidValue = firstText(
-    worker.paid,
-    worker.isPaid,
-    worker.havePaid,
-    worker.hasPaid,
-    worker.paymentDone,
-    worker.subscriptionPaid,
-    worker.paymentStatus,
-  )
-  const paid = paidValue === true || ['paid', 'yes', 'true', 'success', 'successful', 'completed', 'complete', 'active', 'verified'].includes(String(paidValue).toLowerCase())
+  const paid = workerHasPaidOnboardingFee(worker)
   const amountCandidates = [
     worker.paymentAmount,
     worker.amountPaid,
@@ -533,7 +535,17 @@ export default function Payments() {
 
   const filtered = useMemo(() => list.filter((item) => {
     const query = search.trim().toLowerCase()
-    const matchesSearch = !query || [item.worker, item.id, item.job, item.area].some((value) => String(value).toLowerCase().includes(query))
+    const phoneDigits = String(item.phone || '').replace(/\D/g, '')
+    const queryDigits = query.replace(/\D/g, '')
+    const matchesSearch = !query || [
+      item.worker,
+      item.id,
+      item.job,
+      item.area,
+      item.phone,
+      phoneDigits,
+    ].some((value) => String(value || '').toLowerCase().includes(query))
+      || (queryDigits.length >= 4 && phoneDigits.includes(queryDigits))
     const matchesStatus = statusFilter === 'All' || item.status === statusFilter
     return matchesSearch && matchesStatus
   }), [list, search, statusFilter])
@@ -616,7 +628,7 @@ export default function Payments() {
               resultLabel={filtered.length ? `${pageStart + 1}-${pageEnd} of ${filtered.length} onboarding records` : '0 onboarding records'}
               searchValue={search}
               onSearchChange={setSearch}
-              searchPlaceholder="Search worker, pay ID, profession, or area"
+              searchPlaceholder="Search worker, phone, pay ID, profession, or area"
               filters={(
                 <>
                   <FilterPills options={['All', 'Paid', 'Not Paid']} active={statusFilter} onChange={setStatusFilter} />
